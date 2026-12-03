@@ -13,12 +13,28 @@
 #include <optional>
 #include <stdexcept>
 
+struct TransientFilmConfig {
+    int binCount = 0;
+    double startTimeSeconds = 0.0;
+    double binWidthSeconds = 1e-10;
+
+    bool isValid() const {
+        return binCount >= 0
+            && std::isfinite(startTimeSeconds)
+            && std::isfinite(binWidthSeconds)
+            && binWidthSeconds > 0.0;
+    }
+};
+
 class PathTracer {
 public:
 
-    PathTracer(int w, int h)
-        : width(w), height(h)
+    PathTracer(int w, int h, const TransientFilmConfig& filmConfig = {})
+        : width(w), height(h), transientFilmConfig(filmConfig)
     {
+        if (width <= 0 || height <= 0 || !transientFilmConfig.isValid()) {
+            throw std::invalid_argument("Invalid image dimensions or transient film configuration");
+        }
         accumulationBuffer.resize(
             width * height,
             Vec3f(0.0f)
@@ -27,6 +43,12 @@ public:
         displayBuffer.resize(
             width * height * 4,
             0
+        );
+        transientBuffer.resize(
+            static_cast<std::size_t>(width)
+                * static_cast<std::size_t>(height)
+                * static_cast<std::size_t>(transientFilmConfig.binCount),
+            Vec3f(0.0f)
         );
     }
 
@@ -57,24 +79,30 @@ public:
                     / static_cast<float>(height);
 
                 Ray ray = camera.generateRay(u, v);
+                const WavelengthSample wavelength = sampleVisibleWavelength(rng);
+                const int idx = y * width + x;
 
-                Vec3f color = tracePath(
+                const float radiancePerNm = tracePath(
                     ray,
                     scene,
                     rng,
                     0,
                     maxDepth,
                     0.0f,
-                    Vec3f(0.0f)
+                    Vec3f(0.0f),
+                    wavelength,
+                    static_cast<std::size_t>(idx),
+                    0.0,
+                    1.0f
                 );
+                const Vec3f xyz = spectralRadianceToXYZ(radiancePerNm, wavelength);
 
-                int idx = y * width + x;
-
-                accumulationBuffer[idx] += color;
+                accumulationBuffer[idx] += xyz;
 
                 Vec3f avg =
                     accumulationBuffer[idx]
                     / static_cast<float>(currentSample);
+                avg = xyzToLinearSrgb(avg);
 
                 // Gamma correction
                 avg.x = std::pow(std::max(0.0f, avg.x), 1.0f / 2.2f);
@@ -110,6 +138,11 @@ public:
             displayBuffer.end(),
             0
         );
+        std::fill(
+            transientBuffer.begin(),
+            transientBuffer.end(),
+            Vec3f(0.0f)
+        );
 
         sampleCount = 0;
     }
@@ -122,7 +155,32 @@ public:
         return sampleCount;
     }
 
+    int getTransientBinCount() const {
+        return transientFilmConfig.binCount;
+    }
+
+    // Transient bins contain time-integrated XYZ energy, averaged over render samples.
+    Vec3f getTransientBin(int x, int y, int bin) const {
+        if (x < 0 || x >= width || y < 0 || y >= height
+            || bin < 0 || bin >= transientFilmConfig.binCount) {
+            throw std::out_of_range("Transient film coordinates are outside the image");
+        }
+        if (sampleCount == 0) {
+            throw std::logic_error("No samples have been rendered");
+        }
+
+        const std::size_t pixel = static_cast<std::size_t>(y * width + x);
+        const std::size_t index = pixel
+            * static_cast<std::size_t>(transientFilmConfig.binCount)
+            + static_cast<std::size_t>(bin);
+        return transientBuffer.at(index) / static_cast<float>(sampleCount);
+    }
+
     Vec3f getLinearPixel(int x, int y) const {
+        return xyzToLinearSrgb(getLinearXYZ(x, y));
+    }
+
+    Vec3f getLinearXYZ(int x, int y) const {
         if (x < 0 || x >= width || y < 0 || y >= height) {
             throw std::out_of_range("Pixel coordinates are outside the image");
         }
@@ -140,9 +198,11 @@ private:
     int width;
     int height;
     int sampleCount = 0;
+    TransientFilmConfig transientFilmConfig;
 
     std::vector<Vec3f> accumulationBuffer;
     std::vector<uint8_t> displayBuffer;
+    std::vector<Vec3f> transientBuffer;
 
     float generateFloat(std::mt19937& rng) {
 
@@ -161,6 +221,156 @@ private:
         const float firstSquared = firstPdf * firstPdf;
         const float secondSquared = secondPdf * secondPdf;
         return firstSquared / (firstSquared + secondSquared);
+    }
+
+    void recordTransientContribution(
+        std::size_t pixelIndex,
+        float radiancePerNm,
+        double pathLengthMeters,
+        const TemporalPulse& pulse,
+        const WavelengthSample& wavelength,
+        float groupIndex
+    ) {
+        if (transientBuffer.empty() || radiancePerNm <= 0.0f) {
+            return;
+        }
+
+        constexpr double speedOfLightMetersPerSecond = 299792458.0;
+        const double pulseStart = pulse.startTimeSeconds
+            + pathLengthMeters * static_cast<double>(groupIndex)
+                / speedOfLightMetersPerSecond;
+        const auto addBin = [&](int bin, double energyFraction) {
+            if (bin < 0 || bin >= transientFilmConfig.binCount || energyFraction <= 0.0) {
+                return;
+            }
+            const std::size_t index = pixelIndex
+                    * static_cast<std::size_t>(transientFilmConfig.binCount)
+                + static_cast<std::size_t>(bin);
+            transientBuffer[index] += spectralRadianceToXYZ(
+                radiancePerNm * static_cast<float>(energyFraction),
+                wavelength
+            );
+        };
+
+        if (pulse.durationSeconds == 0.0) {
+            const double relativeTime = (pulseStart - transientFilmConfig.startTimeSeconds)
+                / transientFilmConfig.binWidthSeconds;
+            if (relativeTime >= 0.0 && relativeTime < transientFilmConfig.binCount) {
+                addBin(static_cast<int>(std::floor(relativeTime)), 1.0);
+            }
+            return;
+        }
+
+        const double pulseEnd = pulseStart + pulse.durationSeconds;
+        for (int bin = 0; bin < transientFilmConfig.binCount; ++bin) {
+            const double binStart = transientFilmConfig.startTimeSeconds
+                + bin * transientFilmConfig.binWidthSeconds;
+            const double binEnd = binStart + transientFilmConfig.binWidthSeconds;
+            const double overlap = std::max(
+                0.0,
+                std::min(pulseEnd, binEnd) - std::max(pulseStart, binStart)
+            );
+            addBin(bin, overlap / pulse.durationSeconds);
+        }
+    }
+
+    float traceMediumScatter(
+        const Ray& ray,
+        const Scene& scene,
+        std::mt19937& rng,
+        int depth,
+        int maxDepth,
+        const WavelengthSample& wavelength,
+        std::size_t pixelIndex,
+        double traveledDistanceMeters,
+        float pathThroughput,
+        float scatterDistance
+    ) {
+        constexpr float pi = 3.14159265359f;
+        constexpr float rayOffset = 0.001f;
+        const HomogeneousMedium& medium = scene.getMedium();
+        const float absorptionTransmittance = std::exp(
+            -medium.absorptionCoefficientPerMeter * scatterDistance
+        );
+        float directLighting = 0.0f;
+        const std::optional<AreaLightSample> light = scene.sampleLight(
+            wavelength.wavelengthNm,
+            generateFloat(rng),
+            generateFloat(rng),
+            generateFloat(rng)
+        );
+
+        if (light) {
+            const Vec3f point = ray.origin + ray.direction * scatterDistance;
+            const Vec3f toLight = light->position - point;
+            const float distanceSquared = dot(toLight, toLight);
+            if (distanceSquared > 0.0f && light->pdfArea > 0.0f) {
+                const float distance = std::sqrt(distanceSquared);
+                const Vec3f lightDirection = toLight / distance;
+                const float lightCosine = std::max(dot(light->normal, -lightDirection), 0.0f);
+                if (lightCosine > 0.0f && distance > 2.0f * rayOffset) {
+                    const Ray shadowRay{
+                        point + lightDirection * rayOffset,
+                        rayOffset,
+                        lightDirection,
+                        distance - 2.0f * rayOffset
+                    };
+                    if (!scene.intersect(shadowRay).hit) {
+                        const float lightPdf = light->pdfArea
+                            * distanceSquared / lightCosine;
+                        const float phasePdf = 1.0f / (4.0f * pi);
+                        const float weight = powerHeuristic(lightPdf, phasePdf);
+                        const float scale = phasePdf * lightCosine * weight
+                            / (distanceSquared * light->pdfArea);
+                        const float extinction = medium.absorptionCoefficientPerMeter
+                            + medium.scatteringCoefficientPerMeter;
+                        const float lightTransmittance = std::exp(-extinction * distance);
+                        directLighting = light->emissionPerNm * scale * lightTransmittance;
+                        if (light->pulse) {
+                            recordTransientContribution(
+                                pixelIndex,
+                                pathThroughput * absorptionTransmittance * directLighting,
+                                traveledDistanceMeters + scatterDistance + distance,
+                                *light->pulse,
+                                wavelength,
+                                medium.groupIndex
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        const float z = 1.0f - 2.0f * generateFloat(rng);
+        const float phi = 2.0f * pi * generateFloat(rng);
+        const float radial = std::sqrt(std::max(0.0f, 1.0f - z * z));
+        const Vec3f direction(
+            radial * std::cos(phi),
+            radial * std::sin(phi),
+            z
+        );
+        const Vec3f point = ray.origin + ray.direction * scatterDistance;
+        const float phasePdf = 1.0f / (4.0f * pi);
+        const Ray scattered{
+            point + direction * rayOffset,
+            rayOffset,
+            direction,
+            1e8f
+        };
+        const float incoming = tracePath(
+            scattered,
+            scene,
+            rng,
+            depth + 1,
+            maxDepth,
+            phasePdf,
+            point,
+            wavelength,
+            pixelIndex,
+            traveledDistanceMeters + scatterDistance + rayOffset,
+            pathThroughput * absorptionTransmittance
+        );
+        return absorptionTransmittance * (directLighting + incoming);
     }
 
     // Losowanie kierunku na półkuli cosinusowej
@@ -198,31 +408,58 @@ private:
         );
     }
 
-    Vec3f tracePath(
+    float tracePath(
         const Ray& ray,
         const Scene& scene,
         std::mt19937& rng,
         int depth,
         int maxDepth,
         float previousBsdfPdf,
-        const Vec3f& previousPoint
+        const Vec3f& previousPoint,
+        const WavelengthSample& wavelength,
+        std::size_t pixelIndex,
+        double traveledDistanceMeters,
+        float pathThroughput
     ) {
 
         if (depth >= maxDepth) {
-            return Vec3f(0.0f);
+            return 0.0f;
         }
 
+        const HomogeneousMedium& medium = scene.getMedium();
         Intersection isect = scene.intersect(ray);
+        if (medium.scatteringCoefficientPerMeter > 0.0f) {
+            const float scatterDistance = -std::log(1.0f - generateFloat(rng))
+                / medium.scatteringCoefficientPerMeter;
+            const float segmentLimit = isect.hit ? isect.t : ray.tfar;
+            if (scatterDistance < segmentLimit) {
+                return traceMediumScatter(
+                    ray,
+                    scene,
+                    rng,
+                    depth,
+                    maxDepth,
+                    wavelength,
+                    pixelIndex,
+                    traveledDistanceMeters,
+                    pathThroughput,
+                    scatterDistance
+                );
+            }
+        }
 
         if (!isect.hit) {
             const float sky = 0.5f * (ray.direction.y + 1.0f);
-            return mix(
-                Vec3f(0.85f, 0.9f, 1.0f),
-                Vec3f(0.35f, 0.55f, 0.85f),
-                sky
+            const float transmittance = std::exp(
+                -medium.absorptionCoefficientPerMeter * ray.tfar
             );
+            return (0.85f * (1.0f - sky) + 0.35f * sky) * transmittance;
         }
 
+        const float segmentTransmittance = std::exp(
+            -medium.absorptionCoefficientPerMeter * isect.t
+        );
+        const double distanceAtHitMeters = traveledDistanceMeters + isect.t;
         const Material& mat =
             scene.getMaterial(isect.geomID);
 
@@ -230,10 +467,22 @@ private:
             const float lightPdf = depth == 0
                 ? 0.0f
                 : scene.lightPdfSolidAngle(previousPoint, isect);
-            return mat.emission * powerHeuristic(previousBsdfPdf, lightPdf);
+            const float emissionPerNm = mat.emission.evaluate(wavelength.wavelengthNm)
+                * powerHeuristic(previousBsdfPdf, lightPdf);
+            if (mat.pulse) {
+                recordTransientContribution(
+                    pixelIndex,
+                    pathThroughput * segmentTransmittance * emissionPerNm,
+                    distanceAtHitMeters,
+                    *mat.pulse,
+                    wavelength,
+                    medium.groupIndex
+                );
+            }
+            return segmentTransmittance * emissionPerNm;
         }
 
-        Vec3f albedo = mat.albedo;
+        float albedo = mat.albedo.evaluate(wavelength.wavelengthNm);
         if (mat.checkerboard) {
             const int tileX = static_cast<int>(std::floor(isect.p.x / 2.0f));
             const int tileZ = static_cast<int>(std::floor(isect.p.z / 2.0f));
@@ -243,8 +492,9 @@ private:
         }
 
         constexpr float pi = 3.14159265359f;
-        Vec3f directLighting(0.0f);
+        float directLighting = 0.0f;
         const std::optional<AreaLightSample> light = scene.sampleLight(
+            wavelength.wavelengthNm,
             generateFloat(rng),
             generateFloat(rng),
             generateFloat(rng)
@@ -276,32 +526,50 @@ private:
                             const float weight = powerHeuristic(lightPdf, bsdfPdf);
                             const float scale = surfaceCosine * lightCosine * weight
                                 / (pi * distanceSquared * light->pdfArea);
-                            directLighting = albedo * light->emission * scale;
+                            const float lightTransmittance = std::exp(
+                                -(medium.absorptionCoefficientPerMeter
+                                    + medium.scatteringCoefficientPerMeter) * distance
+                            );
+                            directLighting = albedo * light->emissionPerNm
+                                * scale * lightTransmittance;
+                            if (light->pulse) {
+                                recordTransientContribution(
+                                    pixelIndex,
+                                    pathThroughput * segmentTransmittance * directLighting,
+                                    distanceAtHitMeters + distance,
+                                    *light->pulse,
+                                    wavelength,
+                                    medium.groupIndex
+                                );
+                            }
                         }
                     }
                 }
             }
         }
 
+        constexpr float rayOffset = 0.001f;
         Ray scattered;
-
-        scattered.origin =
-            isect.p + isect.n * 0.001f;
-
-        scattered.direction =
-            sampleCosineHemisphere(isect.n, rng);
+        scattered.origin = isect.p + isect.n * rayOffset;
+        scattered.direction = sampleCosineHemisphere(isect.n, rng);
 
         const float bsdfPdf = std::max(dot(isect.n, scattered.direction), 0.0f) / pi;
-        Vec3f incoming = tracePath(
+        const double offsetDistanceMeters = rayOffset
+            * std::max(dot(isect.n, scattered.direction), 0.0f);
+        float incoming = tracePath(
             scattered,
             scene,
             rng,
             depth + 1,
             maxDepth,
             bsdfPdf,
-            isect.p
+            isect.p,
+            wavelength,
+            pixelIndex,
+            distanceAtHitMeters + offsetDistanceMeters,
+            pathThroughput * segmentTransmittance * albedo
         );
 
-        return directLighting + albedo * incoming;
+        return segmentTransmittance * (directLighting + albedo * incoming);
     }
 };

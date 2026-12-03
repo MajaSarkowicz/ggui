@@ -104,7 +104,10 @@ int main() {
     Scene scene;
 
     Material sphereMaterial;
-    sphereMaterial.albedo = Vec3f(0.2f, 0.5f, 0.9f);
+    sphereMaterial.albedo = {
+        {360.0f, 0.08f}, {420.0f, 0.18f}, {460.0f, 0.82f},
+        {500.0f, 0.48f}, {550.0f, 0.12f}, {830.0f, 0.08f}
+    };
 
     std::vector<Vec3f> vertices;
     std::vector<Index3> indices;
@@ -113,7 +116,7 @@ int main() {
     scene.addTriangleMesh(vertices, indices, sphereMaterial);
 
     Material groundMaterial;
-    groundMaterial.albedo = Vec3f(0.72f, 0.72f, 0.72f);
+    groundMaterial.albedo = 0.72f;
     groundMaterial.checkerboard = true;
     const std::vector<Vec3f> groundVertices = {
         Vec3f(-100.0f, -1.6f, -100.0f),
@@ -128,7 +131,10 @@ int main() {
     scene.addTriangleMesh(groundVertices, groundIndices, groundMaterial);
 
     Material lightMaterial;
-    lightMaterial.emission = Vec3f(4.0f, 3.8f, 3.5f);
+    lightMaterial.emission = {
+        {360.0f, 2.8f}, {450.0f, 3.2f}, {550.0f, 3.8f},
+        {650.0f, 4.0f}, {830.0f, 3.6f}
+    };
     const std::vector<Vec3f> lightVertices = {
         Vec3f(-1.0f, 2.4f, 3.0f),
         Vec3f(1.0f, 2.4f, 3.0f),

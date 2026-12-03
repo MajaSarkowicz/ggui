@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <stdexcept>
 
 Scene::Scene() {
     device = rtcNewDevice(nullptr);
@@ -15,6 +16,13 @@ Scene::~Scene() {
 }
 
 void Scene::addTriangleMesh(const std::vector<Vec3f>& vertices, const std::vector<Index3>& indices, const Material& mat) {
+    if (mat.albedo.maximumValue() > 1.0f) {
+        throw std::invalid_argument("Material reflectance must not exceed one");
+    }
+    if (mat.pulse && !mat.pulse->isValid()) {
+        throw std::invalid_argument("Temporal pulse start and duration must be finite and duration non-negative");
+    }
+
     RTCGeometry geom = rtcNewGeometry(device, RTC_GEOMETRY_TYPE_TRIANGLE);
     
     Vec3f* vertexBuffer = (Vec3f*)rtcSetNewGeometryBuffer(geom, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3, sizeof(Vec3f), vertices.size());
@@ -54,12 +62,24 @@ void Scene::addTriangleMesh(const std::vector<Vec3f>& vertices, const std::vecto
                 c,
                 crossProduct / twiceArea,
                 mat.emission,
+                mat.pulse,
                 totalLightArea,
                 geomID,
                 static_cast<std::uint32_t>(i)
             });
         }
     }
+}
+
+void Scene::setMedium(const HomogeneousMedium& mediumValue) {
+    if (!mediumValue.isValid()) {
+        throw std::invalid_argument("Medium group index and absorption must be valid");
+    }
+    medium = mediumValue;
+}
+
+const HomogeneousMedium& Scene::getMedium() const {
+    return medium;
 }
 
 void Scene::commit() {
@@ -104,7 +124,12 @@ const Material& Scene::getMaterial(int geomID) const {
     return materials[geomID];
 }
 
-std::optional<AreaLightSample> Scene::sampleLight(float select, float u, float v) const {
+std::optional<AreaLightSample> Scene::sampleLight(
+    float wavelengthNm,
+    float select,
+    float u,
+    float v
+) const {
     if (lights.empty() || totalLightArea <= 0.0f) {
         return std::nullopt;
     }
@@ -128,7 +153,8 @@ std::optional<AreaLightSample> Scene::sampleLight(float select, float u, float v
     return AreaLightSample{
         triangle.a * weightA + triangle.b * weightB + triangle.c * weightC,
         triangle.normal,
-        triangle.emission,
+        triangle.emission.evaluate(wavelengthNm),
+        triangle.pulse,
         1.0f / totalLightArea
     };
 }
