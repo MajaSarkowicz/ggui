@@ -15,7 +15,7 @@ void require(bool condition, const std::string& message) {
     }
 }
 
-void addPlane(Scene& scene, float z, float halfExtent, const Material& material) {
+unsigned int addPlane(Scene& scene, float z, float halfExtent, const Material& material) {
     const std::vector<Vec3f> vertices = {
         Vec3f(-halfExtent, -halfExtent, z),
         Vec3f(halfExtent, -halfExtent, z),
@@ -26,7 +26,7 @@ void addPlane(Scene& scene, float z, float halfExtent, const Material& material)
         Index3(0, 2, 1),
         Index3(0, 3, 2)
     };
-    scene.addTriangleMesh(vertices, indices, material);
+    return scene.addTriangleMesh(vertices, indices, material);
 }
 
 Vec3f integrateSpectralXYZ(const SpectralDistribution& spectrum, float scale) {
@@ -75,6 +75,160 @@ void testEmissiveReferenceImage() {
     meanXYZ /= static_cast<float>(width * height);
     require(length(meanXYZ - expectedXYZ) < 0.025f,
             "Flat-spectrum emitter differs from its analytic XYZ response");
+}
+
+void testEnvironmentCanBeDisabled() {
+    Scene scene;
+    scene.setEnvironmentIntensity(0.0f);
+
+    PathTracer tracer(4, 4);
+    tracer.renderPass(scene, Camera(1.0f, Vec3f(0.0f)), 1);
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            require(length(tracer.getLinearXYZ(x, y)) == 0.0f,
+                    "Disabled environment contributed radiance to an empty scene");
+        }
+    }
+
+    bool rejectedInvalidIntensity = false;
+    try {
+        scene.setEnvironmentIntensity(-1.0f);
+    } catch (const std::invalid_argument&) {
+        rejectedInvalidIntensity = true;
+    }
+    require(rejectedInvalidIntensity, "Negative environment intensity must be rejected");
+}
+
+void testEnvironmentUsesItsSpectrum() {
+    Scene scene;
+    const SpectralDistribution redSky{
+        {360.0f, 0.0f},
+        {600.0f, 0.0f},
+        {650.0f, 1.0f},
+        {700.0f, 0.0f},
+        {830.0f, 0.0f}
+    };
+    scene.setEnvironmentSpectrum(redSky);
+    scene.setEnvironmentIntensity(1.0f);
+
+    PathTracer tracer(8, 8);
+    const Camera camera(1.0f, Vec3f(0.0f));
+    for (int sample = 0; sample < 256; ++sample) {
+        tracer.renderPass(scene, camera, 1);
+    }
+
+    Vec3f meanXYZ(0.0f);
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 8; ++x) {
+            meanXYZ += tracer.getLinearXYZ(x, y);
+        }
+    }
+    meanXYZ /= 64.0f;
+    require(meanXYZ.x > meanXYZ.y && meanXYZ.x > 10.0f * meanXYZ.z,
+            "Environment radiance did not preserve the red spectral distribution");
+}
+
+void testSpectralSkyExposureAndAfterglow() {
+    Scene scene;
+    const SpectralDistribution skySpectrum{
+        {360.0f, 0.65f},
+        {420.0f, 0.85f},
+        {480.0f, 1.0f},
+        {550.0f, 1.0f},
+        {600.0f, 0.98f},
+        {650.0f, 0.92f},
+        {700.0f, 0.85f},
+        {830.0f, 0.65f}
+    };
+    scene.setEnvironmentSpectrum(skySpectrum);
+    scene.setEnvironmentIntensity(0.6f);
+
+    Material phosphorMaterial;
+    phosphorMaterial.albedo = 0.1f;
+    PhosphorProperties phosphor;
+    phosphor.absorption = {
+        {360.0f, 0.0f},
+        {480.0f, 0.0f},
+        {500.0f, 0.3f},
+        {550.0f, 0.75f},
+        {620.0f, 0.75f},
+        {660.0f, 0.3f},
+        {680.0f, 0.0f},
+        {830.0f, 0.0f}
+    };
+    phosphor.emissionPhotonSpectrum = {
+        {600.0f, 0.0f},
+        {650.0f, 1.0f},
+        {700.0f, 0.0f}
+    };
+    phosphor.quantumYield = 0.8;
+    phosphor.lifetimeSeconds = 10.0;
+    phosphor.siteDensityPerSquareMeter = 1.2e22;
+    phosphor.excitationEnergyJoules = 2.8e-19;
+    phosphorMaterial.phosphor = phosphor;
+    const unsigned int phosphorGeomID = addPlane(scene, 2.0f, 5.0f, phosphorMaterial);
+    scene.commit();
+
+    constexpr double exposureSeconds = 5.0;
+    scene.advanceTime(exposureSeconds);
+    const double rate = scene.getPhosphorExcitationRatePerSecond(phosphorGeomID, 0);
+    const double totalRate = rate + 1.0 / phosphor.lifetimeSeconds;
+    const double equilibriumPopulation = rate / totalRate;
+    const double expectedExposedPopulation = equilibriumPopulation
+        * (1.0 - std::exp(-totalRate * exposureSeconds));
+    const double exposedPopulation = scene.getPhosphorPopulation(phosphorGeomID, 0);
+    const double emissionDuringExposure =
+        scene.getEmissionRadiancePerNm(phosphorGeomID, 0, 650.0f);
+    require(rate > 0.0
+                && emissionDuringExposure > 0.0
+                && std::abs(exposedPopulation - expectedExposedPopulation) < 1e-10,
+            "Spectral sky did not produce the analytic exposure and emission response");
+
+    constexpr double extendedExposureSeconds = 25.0;
+    scene.advanceTime(extendedExposureSeconds);
+    const double expectedLongExposurePopulation = equilibriumPopulation
+        + (expectedExposedPopulation - equilibriumPopulation)
+            * std::exp(-totalRate * extendedExposureSeconds);
+    const double longExposurePopulation =
+        scene.getPhosphorPopulation(phosphorGeomID, 0);
+    const double longExposureEmission =
+        scene.getEmissionRadiancePerNm(phosphorGeomID, 0, 650.0f);
+    require(std::abs(longExposurePopulation - expectedLongExposurePopulation) < 1e-10
+                && longExposurePopulation > 1.5 * exposedPopulation
+                && longExposureEmission > 1.5 * emissionDuringExposure,
+            "Longer sky exposure did not produce a brighter phosphor response");
+
+    scene.setEnvironmentIntensity(0.0f);
+    constexpr double darkSeconds = 1.0;
+    scene.advanceTime(darkSeconds);
+    const double expectedAfterglow =
+        longExposurePopulation * std::exp(-darkSeconds / phosphor.lifetimeSeconds);
+    const double emissionAfterglow =
+        scene.getEmissionRadiancePerNm(phosphorGeomID, 0, 650.0f);
+    require(scene.getPhosphorExcitationRatePerSecond(phosphorGeomID, 0) == 0.0
+                && std::abs(
+                    scene.getPhosphorPopulation(phosphorGeomID, 0) - expectedAfterglow
+                ) < 1e-10,
+            "Phosphor did not decay exponentially after the spectral sky was disabled");
+    require(std::abs(
+                emissionAfterglow / longExposureEmission
+                    - expectedAfterglow / longExposurePopulation
+            ) < 1e-6,
+            "Spectral-sky afterglow radiance did not decay with the excited population");
+
+    PathTracer afterglowTracer(8, 8);
+    for (int sample = 0; sample < 16; ++sample) {
+        afterglowTracer.renderPass(scene, Camera(1.0f, Vec3f(0.0f)), 1);
+    }
+    float renderedAfterglow = 0.0f;
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 8; ++x) {
+            const Vec3f pixel = afterglowTracer.getLinearXYZ(x, y);
+            renderedAfterglow += pixel.x + pixel.y + pixel.z;
+        }
+    }
+    require(renderedAfterglow > 0.0f,
+            "Spectral-sky excitation did not render visible phosphor afterglow");
 }
 
 void testLambertianConvergence() {
@@ -354,13 +508,149 @@ void testTransientFlightTimeAndMediumAttenuation() {
     require(rejectedInvalidMedium, "Invalid homogeneous-medium parameters must be rejected");
 }
 
+void testPhosphorescenceKineticsAndAfterglow() {
+    Scene scene;
+    scene.setEnvironmentIntensity(0.0f);
+    Material phosphorMaterial;
+    phosphorMaterial.albedo = 0.1f;
+    PhosphorProperties phosphor;
+    phosphor.absorption = 0.8f;
+    phosphor.emissionPhotonSpectrum = {
+        {500.0f, 0.0f},
+        {600.0f, 1.0f},
+        {700.0f, 0.0f}
+    };
+    phosphor.quantumYield = 0.8;
+    phosphor.lifetimeSeconds = 2.0;
+    phosphor.siteDensityPerSquareMeter = 1e16;
+    phosphor.excitationEnergyJoules = 3.0e-19;
+    phosphorMaterial.phosphor = phosphor;
+    const unsigned int phosphorGeomID = addPlane(scene, 2.0f, 5.0f, phosphorMaterial);
+
+    Material source;
+    source.emission = 1e-4f;
+    const unsigned int sourceGeomID = addPlane(scene, 4.0f, 1.0f, source);
+    scene.commit();
+
+    constexpr double exposureSeconds = 0.1;
+    scene.advanceTime(exposureSeconds);
+    const double rate = scene.getPhosphorExcitationRatePerSecond(phosphorGeomID, 0);
+    const double decayRate = rate + 1.0 / phosphor.lifetimeSeconds;
+    const double expectedPopulation = rate / decayRate
+        * (1.0 - std::exp(-decayRate * exposureSeconds));
+    const double excitedPopulation = scene.getPhosphorPopulation(phosphorGeomID, 0);
+    require(std::abs(excitedPopulation - expectedPopulation) < 1e-10,
+            "Driven phosphor population differs from the analytic kinetic solution");
+
+    const PhosphorEnergyBalance exposureBalance =
+        scene.getPhosphorEnergyBalance(phosphorGeomID, 0);
+    require(exposureBalance.absorbedEnergyJoulesPerSquareMeter
+                + 1e-12
+                >= exposureBalance.emittedEnergyJoulesPerSquareMeter
+                    + exposureBalance.storedEnergyChangeJoulesPerSquareMeter,
+            "Phosphor exposure violated energy conservation");
+    double emittedSpectrumEnergy = 0.0;
+    for (int wavelength = static_cast<int>(visibleWavelengthMinNm);
+         wavelength <= static_cast<int>(visibleWavelengthMaxNm);
+         ++wavelength) {
+        const double endpointWeight =
+            wavelength == visibleWavelengthMinNm || wavelength == visibleWavelengthMaxNm
+            ? 0.5
+            : 1.0;
+        emittedSpectrumEnergy += scene.getPhosphorEmissionEnergyPerNm(
+            phosphorGeomID,
+            0,
+            static_cast<float>(wavelength),
+            0.0,
+            exposureSeconds
+        ) * 3.14159265358979323846 * endpointWeight;
+    }
+    require(std::abs(emittedSpectrumEnergy
+                         - exposureBalance.emittedEnergyJoulesPerSquareMeter)
+                    < 1e-10,
+            "Integrated phosphor emission spectrum does not match its energy budget");
+
+    scene.advanceTime(100.0);
+    const double saturatedPopulation = scene.getPhosphorPopulation(phosphorGeomID, 0);
+    const double equilibriumPopulation = rate / decayRate;
+    require(std::abs(saturatedPopulation - equilibriumPopulation) < 1e-8
+                && saturatedPopulation <= 1.0,
+            "Continuous illumination did not approach the saturated population");
+
+    scene.setLightEnabled(sourceGeomID, false);
+    const double emissionBeforeDarkStep =
+        scene.getEmissionRadiancePerNm(phosphorGeomID, 0, 600.0f);
+    PathTracer afterglowTracer(4, 4);
+    afterglowTracer.renderPass(scene, Camera(1.0f, Vec3f(0.0f)), 1);
+    float afterglowSignal = 0.0f;
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            const Vec3f pixel = afterglowTracer.getLinearXYZ(x, y);
+            afterglowSignal += pixel.x + pixel.y + pixel.z;
+        }
+    }
+    require(afterglowSignal > 0.0f,
+            "Excited phosphor did not emit after its illumination was disabled");
+
+    constexpr double darkSeconds = 0.25;
+    scene.advanceTime(darkSeconds);
+    const double expectedAfterglow = saturatedPopulation
+        * std::exp(-darkSeconds / phosphor.lifetimeSeconds);
+    const double measuredAfterglow = scene.getPhosphorPopulation(phosphorGeomID, 0);
+    const double emissionAfterDarkStep =
+        scene.getEmissionRadiancePerNm(phosphorGeomID, 0, 600.0f);
+    require(std::abs(measuredAfterglow - expectedAfterglow) < 1e-10,
+            "Phosphor afterglow does not follow its lifetime decay");
+    require(std::abs(emissionAfterDarkStep / emissionBeforeDarkStep
+                         - expectedAfterglow / saturatedPopulation)
+                < 1e-6,
+            "Phosphor emission is not proportional to its excited population");
+
+    const PhosphorEnergyBalance decayBalance =
+        scene.getPhosphorEnergyBalance(phosphorGeomID, 0);
+    require(decayBalance.absorbedEnergyJoulesPerSquareMeter < 1e-12
+                && scene.getPhosphorExcitationRatePerSecond(phosphorGeomID, 0) == 0.0
+                && decayBalance.emittedEnergyJoulesPerSquareMeter > 0.0
+                && decayBalance.storedEnergyChangeJoulesPerSquareMeter < 0.0,
+            "Dark phosphor decay has an incorrect energy balance or residual excitation");
+
+    PathTracer transientAfterglowTracer(8, 8, {32, 100.1, 0.01});
+    for (int sample = 0; sample < 4; ++sample) {
+        transientAfterglowTracer.renderPass(scene, Camera(1.0f, Vec3f(0.0f)), 1);
+    }
+    std::vector<float> transientByBin(32, 0.0f);
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 8; ++x) {
+            for (int bin = 0; bin < 32; ++bin) {
+                const Vec3f value = transientAfterglowTracer.getTransientBin(x, y, bin);
+                transientByBin[static_cast<std::size_t>(bin)] += value.x + value.y + value.z;
+            }
+        }
+    }
+    require(transientByBin[0] > 0.0f,
+            "Delayed phosphor emission was not transported into the transient film");
+    for (int bin = 1; bin < 24; ++bin) {
+        require(transientByBin[static_cast<std::size_t>(bin)]
+                    < transientByBin[static_cast<std::size_t>(bin - 1)],
+                "Transient phosphor response does not follow the exponential decay");
+    }
+    for (int bin = 27; bin < 32; ++bin) {
+        require(transientByBin[static_cast<std::size_t>(bin)] == 0.0f,
+                "Phosphor transient emission escaped its simulation time interval");
+    }
+}
+
 } // namespace
 
 int main() {
     testSpectralSamplingAndInterpolation();
     testEmissiveReferenceImage();
+    testEnvironmentCanBeDisabled();
+    testEnvironmentUsesItsSpectrum();
+    testSpectralSkyExposureAndAfterglow();
     testLambertianConvergence();
     testAreaLightIlluminatesDiffuseSurface();
     testTransientFlightTimeAndMediumAttenuation();
+    testPhosphorescenceKineticsAndAfterglow();
     std::cout << "Renderer reference and convergence tests passed\n";
 }

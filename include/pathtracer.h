@@ -274,6 +274,49 @@ private:
         }
     }
 
+    void recordPhosphorTransientContribution(
+        const Scene& scene,
+        std::size_t pixelIndex,
+        unsigned int geomID,
+        std::uint32_t primID,
+        float radianceScale,
+        double pathLengthMeters,
+        float groupIndex,
+        const WavelengthSample& wavelength
+    ) {
+        if (transientBuffer.empty() || radianceScale <= 0.0f) {
+            return;
+        }
+
+        constexpr double speedOfLightMetersPerSecond = 299792458.0;
+        const double timeOfFlightSeconds = pathLengthMeters
+            * static_cast<double>(groupIndex) / speedOfLightMetersPerSecond;
+        for (int bin = 0; bin < transientFilmConfig.binCount; ++bin) {
+            const double binStartSeconds = transientFilmConfig.startTimeSeconds
+                + bin * transientFilmConfig.binWidthSeconds;
+            const double binEndSeconds = binStartSeconds
+                + transientFilmConfig.binWidthSeconds;
+            const float emittedEnergyPerNm = scene.getPhosphorEmissionEnergyPerNm(
+                geomID,
+                primID,
+                wavelength.wavelengthNm,
+                binStartSeconds - timeOfFlightSeconds,
+                binEndSeconds - timeOfFlightSeconds
+            );
+            if (emittedEnergyPerNm <= 0.0f) {
+                continue;
+            }
+
+            const std::size_t index = pixelIndex
+                    * static_cast<std::size_t>(transientFilmConfig.binCount)
+                + static_cast<std::size_t>(bin);
+            transientBuffer[index] += spectralRadianceToXYZ(
+                radianceScale * emittedEnergyPerNm,
+                wavelength
+            );
+        }
+    }
+
     float traceMediumScatter(
         const Ray& ray,
         const Scene& scene,
@@ -453,7 +496,9 @@ private:
             const float transmittance = std::exp(
                 -medium.absorptionCoefficientPerMeter * ray.tfar
             );
-            return (0.85f * (1.0f - sky) + 0.35f * sky) * transmittance;
+            return scene.getEnvironmentRadiancePerNm(wavelength.wavelengthNm)
+                * (0.85f * (1.0f - sky) + 0.35f * sky)
+                * transmittance;
         }
 
         const float segmentTransmittance = std::exp(
@@ -463,23 +508,59 @@ private:
         const Material& mat =
             scene.getMaterial(isect.geomID);
 
-        if (mat.isEmissive()) {
+        float phosphorEmission = 0.0f;
+        if (scene.hasEmission(isect.geomID, static_cast<std::uint32_t>(isect.primID))) {
             const float lightPdf = depth == 0
                 ? 0.0f
                 : scene.lightPdfSolidAngle(previousPoint, isect);
-            const float emissionPerNm = mat.emission.evaluate(wavelength.wavelengthNm)
+            const float emissionPerNm = scene.getEmissionRadiancePerNm(
+                static_cast<unsigned int>(isect.geomID),
+                static_cast<std::uint32_t>(isect.primID),
+                wavelength.wavelengthNm
+            )
                 * powerHeuristic(previousBsdfPdf, lightPdf);
+            if (!mat.phosphor) {
+                if (mat.pulse) {
+                    recordTransientContribution(
+                        pixelIndex,
+                        pathThroughput * segmentTransmittance * emissionPerNm,
+                        distanceAtHitMeters,
+                        *mat.pulse,
+                        wavelength,
+                        medium.groupIndex
+                    );
+                }
+                return segmentTransmittance * emissionPerNm;
+            }
+
+            phosphorEmission = emissionPerNm;
+            recordPhosphorTransientContribution(
+                scene,
+                pixelIndex,
+                static_cast<unsigned int>(isect.geomID),
+                static_cast<std::uint32_t>(isect.primID),
+                pathThroughput * segmentTransmittance
+                    * powerHeuristic(previousBsdfPdf, lightPdf),
+                distanceAtHitMeters,
+                medium.groupIndex,
+                wavelength
+            );
             if (mat.pulse) {
+                const float staticEmissionPerNm = scene.getStaticEmissionPerNm(
+                    static_cast<unsigned int>(isect.geomID),
+                    wavelength.wavelengthNm
+                );
                 recordTransientContribution(
                     pixelIndex,
-                    pathThroughput * segmentTransmittance * emissionPerNm,
+                    pathThroughput * segmentTransmittance
+                        * staticEmissionPerNm
+                        * powerHeuristic(previousBsdfPdf, lightPdf),
                     distanceAtHitMeters,
                     *mat.pulse,
                     wavelength,
                     medium.groupIndex
                 );
             }
-            return segmentTransmittance * emissionPerNm;
         }
 
         float albedo = mat.albedo.evaluate(wavelength.wavelengthNm);
@@ -530,18 +611,37 @@ private:
                                 -(medium.absorptionCoefficientPerMeter
                                     + medium.scatteringCoefficientPerMeter) * distance
                             );
+                            const float lightScale = scale * lightTransmittance;
                             directLighting = albedo * light->emissionPerNm
-                                * scale * lightTransmittance;
+                                * lightScale;
                             if (light->pulse) {
+                                const float staticDirectLighting = albedo
+                                    * scene.getStaticEmissionPerNm(
+                                        light->geomID,
+                                        wavelength.wavelengthNm
+                                    )
+                                    * lightScale;
                                 recordTransientContribution(
                                     pixelIndex,
-                                    pathThroughput * segmentTransmittance * directLighting,
+                                    pathThroughput * segmentTransmittance
+                                        * staticDirectLighting,
                                     distanceAtHitMeters + distance,
                                     *light->pulse,
                                     wavelength,
                                     medium.groupIndex
                                 );
                             }
+                            recordPhosphorTransientContribution(
+                                scene,
+                                pixelIndex,
+                                light->geomID,
+                                light->primID,
+                                pathThroughput * segmentTransmittance
+                                    * albedo * lightScale,
+                                distanceAtHitMeters + distance,
+                                medium.groupIndex,
+                                wavelength
+                            );
                         }
                     }
                 }
@@ -570,6 +670,7 @@ private:
             pathThroughput * segmentTransmittance * albedo
         );
 
-        return segmentTransmittance * (directLighting + albedo * incoming);
+        return segmentTransmittance
+            * (phosphorEmission + directLighting + albedo * incoming);
     }
 };

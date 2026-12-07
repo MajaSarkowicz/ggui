@@ -1,8 +1,10 @@
 #include "render_worker.h"
 
 #include <chrono>
+#include <cmath>
+#include <stdexcept>
 
-RenderWorker::RenderWorker(const Scene& scene, const Camera& camera, int width, int height)
+RenderWorker::RenderWorker(Scene& scene, const Camera& camera, int width, int height)
     : scene(scene),
       pathTracer(width, height),
       requestedCamera(camera),
@@ -27,6 +29,18 @@ void RenderWorker::request(const Camera& camera) {
     condition.notify_one();
 }
 
+void RenderWorker::setEnvironmentIntensity(float intensity) {
+    if (!std::isfinite(intensity) || intensity < 0.0f) {
+        throw std::invalid_argument("Environment intensity must be finite and non-negative");
+    }
+    {
+        std::lock_guard lock(mutex);
+        pendingEnvironmentIntensity = intensity;
+        ++requestedGeneration;
+    }
+    condition.notify_one();
+}
+
 bool RenderWorker::copyLatestImage(std::vector<std::uint8_t>& image, std::uint64_t& version) {
     std::lock_guard lock(mutex);
     if (version == publishedVersion) {
@@ -40,37 +54,51 @@ bool RenderWorker::copyLatestImage(std::vector<std::uint8_t>& image, std::uint64
 
 void RenderWorker::run() {
     std::uint64_t generation = 0;
+    auto previousSimulationTime = std::chrono::steady_clock::now();
+    auto lastImageReset = previousSimulationTime;
     auto nextRenderTime = std::chrono::steady_clock::now();
     for (;;) {
         Camera renderCamera(1.0f, Vec3f(0.0f));
+        std::optional<float> environmentIntensity;
         {
             std::unique_lock lock(mutex);
-            if (generation != 0 && pathTracer.getSampleCount() >= maxSamples) {
-                condition.wait(lock, [&] {
-                    return stopping || generation != requestedGeneration;
-                });
-            }
+            condition.wait_until(lock, nextRenderTime, [&] {
+                return stopping || generation != requestedGeneration;
+            });
             if (stopping) {
                 return;
-            }
-
-            if (generation != 0) {
-                condition.wait_until(lock, nextRenderTime, [&] {
-                    return stopping;
-                });
-                if (stopping) {
-                    return;
-                }
             }
 
             if (generation != requestedGeneration) {
                 generation = requestedGeneration;
                 pathTracer.reset();
+                lastImageReset = std::chrono::steady_clock::now();
             }
             renderCamera = requestedCamera;
+            environmentIntensity.swap(pendingEnvironmentIntensity);
         }
 
-        pathTracer.renderPass(scene, renderCamera, 3);
+        if (environmentIntensity) {
+            scene.setEnvironmentIntensity(*environmentIntensity);
+        }
+        const auto currentSimulationTime = std::chrono::steady_clock::now();
+        const double deltaTime = std::chrono::duration<double>(
+            currentSimulationTime - previousSimulationTime
+        ).count();
+        if (deltaTime > 0.0) {
+            scene.advanceTime(deltaTime);
+        }
+        previousSimulationTime = currentSimulationTime;
+
+        if (std::chrono::duration<double>(
+                currentSimulationTime - lastImageReset
+            ).count() >= accumulationInterval) {
+            pathTracer.reset();
+            lastImageReset = currentSimulationTime;
+        }
+        for (int sample = 0; sample < 3; ++sample) {
+            pathTracer.renderPass(scene, renderCamera, 3);
+        }
 
         {
             std::lock_guard lock(mutex);

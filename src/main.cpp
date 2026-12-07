@@ -9,6 +9,8 @@
 
 namespace {
 
+constexpr float demoSkyIntensity = 0.9f;
+
 struct RenderControls {
     Camera* camera;
     RenderWorker* renderer;
@@ -16,6 +18,7 @@ struct RenderControls {
     bool hasLastCursorPosition = false;
     double lastX = 0.0;
     double lastY = 0.0;
+    bool skyEnabled = true;
 };
 
 RenderControls* getControls(GLFWwindow* window) {
@@ -57,6 +60,27 @@ void onMouseButton(GLFWwindow* window, int button, int action, int) {
     controls->dragging = action == GLFW_PRESS;
     glfwGetCursorPos(window, &controls->lastX, &controls->lastY);
     controls->hasLastCursorPosition = true;
+}
+
+void onKey(GLFWwindow* window, int key, int, int action, int) {
+    if (key != GLFW_KEY_L || action != GLFW_PRESS) {
+        return;
+    }
+
+    RenderControls* controls = getControls(window);
+    if (!controls) {
+        return;
+    }
+    controls->skyEnabled = !controls->skyEnabled;
+    controls->renderer->setEnvironmentIntensity(
+        controls->skyEnabled ? demoSkyIntensity : 0.0f
+    );
+    glfwSetWindowTitle(
+        window,
+        controls->skyEnabled
+            ? "Sphere Path Tracer | Spectral sky: ON | L: toggle sky | WASD: move | Space/C: up/down | Left-drag: look"
+            : "Sphere Path Tracer | Spectral sky: OFF | L: toggle sky | WASD: move | Space/C: up/down | Left-drag: look"
+    );
 }
 
 void generateSphere(
@@ -102,16 +126,36 @@ int main() {
     );
 
     Scene scene;
+    scene.setEnvironmentSpectrum({
+        {360.0f, 0.65f}, {420.0f, 0.85f}, {480.0f, 1.0f},
+        {550.0f, 1.0f}, {600.0f, 0.98f}, {650.0f, 0.92f},
+        {700.0f, 0.85f}, {830.0f, 0.65f}
+    });
+    scene.setEnvironmentIntensity(demoSkyIntensity);
 
     Material sphereMaterial;
     sphereMaterial.albedo = {
         {360.0f, 0.08f}, {420.0f, 0.18f}, {460.0f, 0.82f},
         {500.0f, 0.48f}, {550.0f, 0.12f}, {830.0f, 0.08f}
     };
+    PhosphorProperties phosphor;
+    phosphor.absorption = {
+        {360.0f, 0.0f}, {480.0f, 0.0f}, {500.0f, 0.3f},
+        {550.0f, 0.75f}, {620.0f, 0.75f}, {660.0f, 0.3f},
+        {680.0f, 0.0f}, {830.0f, 0.0f}
+    };
+    phosphor.emissionPhotonSpectrum = {
+        {580.0f, 0.0f}, {620.0f, 1.0f}, {680.0f, 0.0f}
+    };
+    phosphor.quantumYield = 0.8;
+    phosphor.lifetimeSeconds = 2.0;
+    phosphor.siteDensityPerSquareMeter = 1.2e22;
+    phosphor.excitationEnergyJoules = 2.8e-19;
+    sphereMaterial.phosphor = phosphor;
 
     std::vector<Vec3f> vertices;
     std::vector<Index3> indices;
-    generateSphere(1.5f, Vec3f(0.0f, 0.0f, 4.0f), 30, 30, vertices, indices);
+    generateSphere(1.5f, Vec3f(0.0f, 0.0f, 4.0f), 12, 16, vertices, indices);
 
     scene.addTriangleMesh(vertices, indices, sphereMaterial);
 
@@ -130,22 +174,6 @@ int main() {
     };
     scene.addTriangleMesh(groundVertices, groundIndices, groundMaterial);
 
-    Material lightMaterial;
-    lightMaterial.emission = {
-        {360.0f, 2.8f}, {450.0f, 3.2f}, {550.0f, 3.8f},
-        {650.0f, 4.0f}, {830.0f, 3.6f}
-    };
-    const std::vector<Vec3f> lightVertices = {
-        Vec3f(-1.0f, 2.4f, 3.0f),
-        Vec3f(1.0f, 2.4f, 3.0f),
-        Vec3f(1.0f, 2.4f, 5.0f),
-        Vec3f(-1.0f, 2.4f, 5.0f)
-    };
-    const std::vector<Index3> lightIndices = {
-        Index3(0, 1, 2),
-        Index3(0, 2, 3)
-    };
-    scene.addTriangleMesh(lightVertices, lightIndices, lightMaterial);
     scene.commit();
 
     if (!glfwInit()) {
@@ -158,7 +186,7 @@ int main() {
     GLFWwindow* window = glfwCreateWindow(
         960,
         720,
-        "Sphere Path Tracer | WASD: move | Space/C: up/down | Left-drag: look",
+        "Sphere Path Tracer | Spectral sky: ON | L: toggle sky | WASD: move | Left-drag: look",
         nullptr,
         nullptr
     );
@@ -176,6 +204,7 @@ int main() {
     glfwSetWindowUserPointer(window, &controls);
     glfwSetCursorPosCallback(window, onCursorMove);
     glfwSetMouseButtonCallback(window, onMouseButton);
+    glfwSetKeyCallback(window, onKey);
 
     GLuint texture = 0;
     glGenTextures(1, &texture);
