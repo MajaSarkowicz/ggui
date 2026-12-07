@@ -1,0 +1,5 @@
+add_test([=[MathTest.BasicAssertion]=]  /home/pc/path-tracer/build/renderer_tests [==[--gtest_filter=MathTest.BasicAssertion]==] --gtest_also_run_disabled_tests)
+set_tests_properties([=[MathTest.BasicAssertion]=]  PROPERTIES DEF_SOURCE_LINE /home/pc/path-tracer/tests/test_math.cpp:3 WORKING_DIRECTORY /home/pc/path-tracer/build SKIP_REGULAR_EXPRESSION [==[\[  SKIPPED \]]==])
+add_test([=[IntersectionTest.BasicAssertion]=]  /home/pc/path-tracer/build/renderer_tests [==[--gtest_filter=IntersectionTest.BasicAssertion]==] --gtest_also_run_disabled_tests)
+set_tests_properties([=[IntersectionTest.BasicAssertion]=]  PROPERTIES DEF_SOURCE_LINE /home/pc/path-tracer/tests/test_intersection.cpp:3 WORKING_DIRECTORY /home/pc/path-tracer/build SKIP_REGULAR_EXPRESSION [==[\[  SKIPPED \]]==])
+set(  renderer_tests_TESTS MathTest.BasicAssertion IntersectionTest.BasicAssertion)

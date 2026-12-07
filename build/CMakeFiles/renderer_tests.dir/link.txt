@@ -1,0 +1,1 @@
+/usr/bin/g++ -g -Wl,--dependency-file=CMakeFiles/renderer_tests.dir/link.d CMakeFiles/renderer_tests.dir/tests/test_renderer.cpp.o -o renderer_tests  -Wl,-rpath,/home/pc/embree-3.13.5.x86_64.linux/lib librenderer_core.a /usr/lib/x86_64-linux-gnu/libtbb.so.12.17 /home/pc/embree-3.13.5.x86_64.linux/lib/libembree3.so.3

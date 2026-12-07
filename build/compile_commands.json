@@ -1,0 +1,26 @@
+[
+{
+  "directory": "/home/pc/path-tracer/build",
+  "command": "/usr/bin/g++  -I/home/pc/path-tracer/include -isystem /home/pc/embree-3.13.5.x86_64.linux/include -g -std=gnu++20 -o CMakeFiles/renderer_core.dir/src/scene.cpp.o -c /home/pc/path-tracer/src/scene.cpp",
+  "file": "/home/pc/path-tracer/src/scene.cpp",
+  "output": "CMakeFiles/renderer_core.dir/src/scene.cpp.o"
+},
+{
+  "directory": "/home/pc/path-tracer/build",
+  "command": "/usr/bin/g++ -DTBB_USE_DEBUG -I/home/pc/path-tracer/include -isystem /home/pc/embree-3.13.5.x86_64.linux/include -g -std=gnu++20 -o CMakeFiles/renderer_app.dir/src/main.cpp.o -c /home/pc/path-tracer/src/main.cpp",
+  "file": "/home/pc/path-tracer/src/main.cpp",
+  "output": "CMakeFiles/renderer_app.dir/src/main.cpp.o"
+},
+{
+  "directory": "/home/pc/path-tracer/build",
+  "command": "/usr/bin/g++ -DTBB_USE_DEBUG -I/home/pc/path-tracer/include -isystem /home/pc/embree-3.13.5.x86_64.linux/include -g -std=gnu++20 -o CMakeFiles/renderer_app.dir/src/render_worker.cpp.o -c /home/pc/path-tracer/src/render_worker.cpp",
+  "file": "/home/pc/path-tracer/src/render_worker.cpp",
+  "output": "CMakeFiles/renderer_app.dir/src/render_worker.cpp.o"
+},
+{
+  "directory": "/home/pc/path-tracer/build",
+  "command": "/usr/bin/g++ -DTBB_USE_DEBUG -I/home/pc/path-tracer/include -isystem /home/pc/embree-3.13.5.x86_64.linux/include -g -std=gnu++20 -o CMakeFiles/renderer_tests.dir/tests/test_renderer.cpp.o -c /home/pc/path-tracer/tests/test_renderer.cpp",
+  "file": "/home/pc/path-tracer/tests/test_renderer.cpp",
+  "output": "CMakeFiles/renderer_tests.dir/tests/test_renderer.cpp.o"
+}
+]

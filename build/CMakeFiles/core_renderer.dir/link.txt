@@ -1,0 +1,2 @@
+/usr/bin/ar qc libcore_renderer.a CMakeFiles/core_renderer.dir/src/camera.cpp.o CMakeFiles/core_renderer.dir/src/scene.cpp.o CMakeFiles/core_renderer.dir/src/path_tracer.cpp.o CMakeFiles/core_renderer.dir/src/exr_writer.cpp.o
+/usr/bin/ranlib libcore_renderer.a

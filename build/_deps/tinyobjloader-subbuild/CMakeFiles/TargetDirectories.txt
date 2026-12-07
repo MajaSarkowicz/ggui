@@ -1,0 +1,3 @@
+/home/pc/path-tracer/build/_deps/tinyobjloader-subbuild/CMakeFiles/tinyobjloader-populate.dir
+/home/pc/path-tracer/build/_deps/tinyobjloader-subbuild/CMakeFiles/edit_cache.dir
+/home/pc/path-tracer/build/_deps/tinyobjloader-subbuild/CMakeFiles/rebuild_cache.dir

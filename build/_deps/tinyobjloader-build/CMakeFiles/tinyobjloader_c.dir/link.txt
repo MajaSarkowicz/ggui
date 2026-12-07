@@ -1,0 +1,2 @@
+/usr/bin/ar qc libtinyobjloader_c.a CMakeFiles/tinyobjloader_c.dir/tiny_obj_c.c.o CMakeFiles/tinyobjloader_c.dir/tobj_tess.c.o
+/usr/bin/ranlib libtinyobjloader_c.a

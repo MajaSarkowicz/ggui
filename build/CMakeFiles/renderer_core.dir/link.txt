@@ -1,0 +1,2 @@
+/usr/bin/ar qc librenderer_core.a CMakeFiles/renderer_core.dir/src/scene.cpp.o
+/usr/bin/ranlib librenderer_core.a

@@ -1,0 +1,5 @@
+if(EXISTS "/home/pc/path-tracer/build/renderer_tests[1]_tests.cmake")
+  include("/home/pc/path-tracer/build/renderer_tests[1]_tests.cmake")
+else()
+  add_test(renderer_tests_NOT_BUILT renderer_tests_NOT_BUILT)
+endif()

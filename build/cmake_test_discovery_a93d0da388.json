@@ -1,0 +1,28 @@
+{
+  "tests": 2,
+  "name": "AllTests",
+  "testsuites": [
+    {
+      "name": "MathTest",
+      "tests": 1,
+      "testsuite": [
+        {
+          "name": "BasicAssertion",
+          "file": "\/home\/pc\/path-tracer\/tests\/test_math.cpp",
+          "line": 3
+        }
+      ]
+    },
+    {
+      "name": "IntersectionTest",
+      "tests": 1,
+      "testsuite": [
+        {
+          "name": "BasicAssertion",
+          "file": "\/home\/pc\/path-tracer\/tests\/test_intersection.cpp",
+          "line": 3
+        }
+      ]
+    }
+  ]
+}
