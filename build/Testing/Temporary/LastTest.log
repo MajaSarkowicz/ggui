@@ -1,19 +1,19 @@
-Start testing: Dec 03 14:55 CET
+Start testing: Dec 07 16:45 CET
 ----------------------------------------------------------
 1/1 Testing: renderer_tests
 1/1 Test: renderer_tests
 Command: "/home/pc/path-tracer/build/renderer_tests"
 Directory: /home/pc/path-tracer/build
-"renderer_tests" start time: Dec 03 14:55 CET
+"renderer_tests" start time: Dec 07 16:45 CET
 Output:
 ----------------------------------------------------------
 Renderer reference and convergence tests passed
 <end of output>
-Test time =   1.47 sec
+Test time =   0.27 sec
 ----------------------------------------------------------
 Test Passed.
-"renderer_tests" end time: Dec 03 14:55 CET
-"renderer_tests" time elapsed: 00:00:01
+"renderer_tests" end time: Dec 07 16:45 CET
+"renderer_tests" time elapsed: 00:00:00
 ----------------------------------------------------------
 
-End testing: Dec 03 14:55 CET
+End testing: Dec 07 16:45 CET
