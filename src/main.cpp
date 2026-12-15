@@ -9,7 +9,11 @@
 
 namespace {
 
-constexpr float demoSkyIntensity = 0.9f;
+// Strong daylight illumination makes diffuse reflection dominate the
+// phosphorescent component; OFF switches to dark-adaptation exposure.
+constexpr float demoSkyIntensity = 1.0f;
+constexpr float skyOnExposureEV = 0.0f;
+constexpr float skyOffExposureEV = 0.0f;
 
 struct RenderControls {
     Camera* camera;
@@ -19,6 +23,7 @@ struct RenderControls {
     double lastX = 0.0;
     double lastY = 0.0;
     bool skyEnabled = true;
+    float exposureEV = skyOnExposureEV;
 };
 
 RenderControls* getControls(GLFWwindow* window) {
@@ -72,9 +77,12 @@ void onKey(GLFWwindow* window, int key, int, int action, int) {
         return;
     }
     controls->skyEnabled = !controls->skyEnabled;
+    controls->exposureEV =
+        controls->skyEnabled ? skyOnExposureEV : skyOffExposureEV;
     controls->renderer->setEnvironmentIntensity(
         controls->skyEnabled ? demoSkyIntensity : 0.0f
     );
+    controls->renderer->setExposureEV(controls->exposureEV);
     glfwSetWindowTitle(
         window,
         controls->skyEnabled
@@ -120,10 +128,6 @@ void generateSphere(
 int main() {
     constexpr int imageWidth = 320;
     constexpr int imageHeight = 240;
-    tbb::global_control threadLimit(
-        tbb::global_control::max_allowed_parallelism,
-        2
-    );
 
     Scene scene;
     scene.setEnvironmentSpectrum({
@@ -144,6 +148,8 @@ int main() {
         {550.0f, 0.75f}, {620.0f, 0.75f}, {660.0f, 0.3f},
         {680.0f, 0.0f}, {830.0f, 0.0f}
     };
+    // Demo-only 620 nm orange-red emission band, 580-680 nm support,
+    // 60 nm triangular FWHM. No specific phosphor host or ion is modeled.
     phosphor.emissionPhotonSpectrum = {
         {580.0f, 0.0f}, {620.0f, 1.0f}, {680.0f, 0.0f}
     };

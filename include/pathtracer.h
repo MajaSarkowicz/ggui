@@ -64,13 +64,16 @@ public:
             for (int x = 0; x < width; ++x) {
 
                 // Osobny generator dla każdego piksela
-                unsigned int seed =
-                    static_cast<unsigned int>(
-                        (y * width + x) * 73856093u
-                        + currentSample * 19349663u
-                    );
-
-                std::mt19937 rng(seed);
+                std::uint64_t seed = static_cast<std::uint64_t>(
+                    static_cast<std::uint64_t>(y * width + x) + 1u
+                );
+                seed ^= static_cast<std::uint64_t>(currentSample) * 0x9e3779b97f4a7c15ULL;
+                seed ^= seed >> 30;
+                seed *= 0xbf58476d1ce4e5b9ULL;
+                seed ^= seed >> 27;
+                seed *= 0x94d049bb133111ebULL;
+                seed ^= seed >> 31;
+                std::mt19937 rng(static_cast<unsigned int>(seed));
 
                 float u = (x + generateFloat(rng))
                     / static_cast<float>(width);
@@ -79,7 +82,7 @@ public:
                     / static_cast<float>(height);
 
                 Ray ray = camera.generateRay(u, v);
-                const WavelengthSample wavelength = sampleVisibleWavelength(rng);
+                WavelengthSample wavelength = sampleVisibleWavelength(rng);
                 const int idx = y * width + x;
 
                 const float radiancePerNm = tracePath(
@@ -103,13 +106,13 @@ public:
                     accumulationBuffer[idx]
                     / static_cast<float>(currentSample);
                 avg = xyzToLinearSrgb(avg);
-
-                // Gamma correction
-                avg.x = std::pow(std::max(0.0f, avg.x), 1.0f / 2.2f);
-                avg.y = std::pow(std::max(0.0f, avg.y), 1.0f / 2.2f);
-                avg.z = std::pow(std::max(0.0f, avg.z), 1.0f / 2.2f);
-
-                avg = clamp(avg, 0.0f, 1.0f);
+                avg *= exposureScale;
+                avg.x /= 1.0f + avg.x;
+                avg.y /= 1.0f + avg.y;
+                avg.z /= 1.0f + avg.z;
+                avg.x = linearToSrgb(std::max(0.0f, avg.x));
+                avg.y = linearToSrgb(std::max(0.0f, avg.y));
+                avg.z = linearToSrgb(std::max(0.0f, avg.z));
 
                 displayBuffer[idx * 4 + 0] =
                     static_cast<uint8_t>(avg.x * 255.0f);
@@ -159,6 +162,13 @@ public:
         return transientFilmConfig.binCount;
     }
 
+    void setExposureEV(float exposureEV) {
+        if (!std::isfinite(exposureEV) || exposureEV < -16.0f || exposureEV > 16.0f) {
+            throw std::invalid_argument("Exposure EV must be finite and within [-16, 16]");
+        }
+        exposureScale = std::pow(2.0f, exposureEV);
+    }
+
     // Transient bins contain time-integrated XYZ energy, averaged over render samples.
     Vec3f getTransientBin(int x, int y, int bin) const {
         if (x < 0 || x >= width || y < 0 || y >= height
@@ -198,6 +208,7 @@ private:
     int width;
     int height;
     int sampleCount = 0;
+    float exposureScale = 1.0f;
     TransientFilmConfig transientFilmConfig;
 
     std::vector<Vec3f> accumulationBuffer;
@@ -323,7 +334,7 @@ private:
         std::mt19937& rng,
         int depth,
         int maxDepth,
-        const WavelengthSample& wavelength,
+        WavelengthSample& wavelength,
         std::size_t pixelIndex,
         double traveledDistanceMeters,
         float pathThroughput,
@@ -459,7 +470,7 @@ private:
         int maxDepth,
         float previousBsdfPdf,
         const Vec3f& previousPoint,
-        const WavelengthSample& wavelength,
+        WavelengthSample& wavelength,
         std::size_t pixelIndex,
         double traveledDistanceMeters,
         float pathThroughput
@@ -507,6 +518,17 @@ private:
         const double distanceAtHitMeters = traveledDistanceMeters + isect.t;
         const Material& mat =
             scene.getMaterial(isect.geomID);
+
+        if (mat.phosphor
+            && scene.getPhosphorPopulation(
+                static_cast<unsigned int>(isect.geomID),
+                static_cast<std::uint32_t>(isect.primID)
+            ) > 0.0) {
+            wavelength = sampleSpectralWavelength(
+                rng,
+                mat.phosphor->emissionPhotonSpectrum
+            );
+        }
 
         float phosphorEmission = 0.0f;
         if (scene.hasEmission(isect.geomID, static_cast<std::uint32_t>(isect.primID))) {

@@ -100,6 +100,22 @@ public:
         )->value;
     }
 
+    float integrateVisible() const {
+        double integral = 0.0;
+        constexpr float stepNm = 1.0f;
+        for (float wavelength = visibleWavelengthMinNm;
+             wavelength <= visibleWavelengthMaxNm;
+             wavelength += stepNm) {
+            const float endpointWeight =
+                wavelength == visibleWavelengthMinNm
+                    || wavelength == visibleWavelengthMaxNm
+                ? 0.5f
+                : 1.0f;
+            integral += evaluate(wavelength) * endpointWeight * stepNm;
+        }
+        return static_cast<float>(integral);
+    }
+
 private:
     float constant = 0.0f;
     std::vector<SpectralPoint> samples;
@@ -110,6 +126,51 @@ private:
         }
     }
 };
+
+inline WavelengthSample sampleSpectralWavelength(
+    std::mt19937& rng,
+    const SpectralDistribution& distribution
+) {
+    const float normalization = distribution.integrateVisible();
+    if (!std::isfinite(normalization) || normalization <= 0.0f) {
+        throw std::invalid_argument("Spectral distribution has no visible emission");
+    }
+
+    const float target = std::uniform_real_distribution<float>(
+        0.0f,
+        normalization
+    )(rng);
+    double cumulative = 0.0;
+    float selectedWavelength = visibleWavelengthMinNm;
+    constexpr float stepNm = 1.0f;
+    for (float wavelength = visibleWavelengthMinNm;
+         wavelength <= visibleWavelengthMaxNm;
+         wavelength += stepNm) {
+        const float endpointWeight =
+            wavelength == visibleWavelengthMinNm
+                || wavelength == visibleWavelengthMaxNm
+            ? 0.5f
+            : 1.0f;
+        cumulative += distribution.evaluate(wavelength)
+            * endpointWeight * stepNm;
+        if (target <= cumulative) {
+            selectedWavelength = wavelength;
+            break;
+        }
+    }
+
+    selectedWavelength = std::clamp(
+        selectedWavelength,
+        visibleWavelengthMinNm,
+        std::nextafter(visibleWavelengthMaxNm, visibleWavelengthMinNm)
+    );
+    const float pdfPerNm =
+        distribution.evaluate(selectedWavelength) / normalization;
+    if (!std::isfinite(pdfPerNm) || pdfPerNm <= 0.0f) {
+        throw std::invalid_argument("Spectral distribution produced an invalid wavelength PDF");
+    }
+    return {selectedWavelength, pdfPerNm};
+}
 
 inline Vec3f cie1931ColorMatching(float wavelengthNm) {
     // Asymmetric Gaussian fits approximate the CIE 1931 2-degree observer.
@@ -167,4 +228,12 @@ inline Vec3f xyzToLinearSrgb(const Vec3f& xyz) {
         -0.9689f * xyz.x + 1.8758f * xyz.y + 0.0415f * xyz.z,
         0.0557f * xyz.x - 0.2040f * xyz.y + 1.0570f * xyz.z
     );
+}
+
+inline float linearToSrgb(float value) {
+    value = std::clamp(value, 0.0f, 1.0f);
+    if (value <= 0.0031308f) {
+        return 12.92f * value;
+    }
+    return 1.055f * std::pow(value, 1.0f / 2.4f) - 0.055f;
 }
