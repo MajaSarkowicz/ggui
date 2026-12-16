@@ -519,17 +519,6 @@ private:
         const Material& mat =
             scene.getMaterial(isect.geomID);
 
-        if (mat.phosphor
-            && scene.getPhosphorPopulation(
-                static_cast<unsigned int>(isect.geomID),
-                static_cast<std::uint32_t>(isect.primID)
-            ) > 0.0) {
-            wavelength = sampleSpectralWavelength(
-                rng,
-                mat.phosphor->emissionPhotonSpectrum
-            );
-        }
-
         float phosphorEmission = 0.0f;
         if (scene.hasEmission(isect.geomID, static_cast<std::uint32_t>(isect.primID))) {
             const float lightPdf = depth == 0

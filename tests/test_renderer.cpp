@@ -128,6 +128,75 @@ void testEnvironmentUsesItsSpectrum() {
             "Environment radiance did not preserve the red spectral distribution");
 }
 
+void testPhosphorEmissionDoesNotTintDiffuseReflection() {
+    constexpr int width = 8;
+    constexpr int height = 8;
+    constexpr int sampleCount = 512;
+    const Camera camera(1.0f, Vec3f(0.0f));
+
+    Scene diffuseScene;
+    diffuseScene.setEnvironmentIntensity(1.0f);
+    Material diffuseMaterial;
+    diffuseMaterial.albedo = 0.8f;
+    addPlane(diffuseScene, 4.0f, 10.0f, diffuseMaterial);
+    diffuseScene.commit();
+
+    Scene phosphorScene;
+    phosphorScene.setEnvironmentIntensity(1.0f);
+    Material phosphorMaterial;
+    phosphorMaterial.albedo = 0.8f;
+    PhosphorProperties phosphor;
+    phosphor.absorption = {
+        {360.0f, 0.0f}, {380.0f, 0.0f}, {400.0f, 0.12f},
+        {415.0f, 0.2f}, {435.0f, 0.15f}, {465.0f, 0.0f},
+        {830.0f, 0.0f}
+    };
+    phosphor.emissionPhotonSpectrum = {
+        {485.0f, 0.0f}, {520.0f, 1.0f}, {565.0f, 0.0f}
+    };
+    phosphor.lifetimeSeconds = 25.0;
+    phosphor.siteDensityPerSquareMeter = 1.2e22;
+    phosphor.excitationEnergyJoules = 3.2e-19;
+    phosphorMaterial.phosphor = phosphor;
+    addPlane(phosphorScene, 4.0f, 10.0f, phosphorMaterial);
+    phosphorScene.commit();
+    phosphorScene.advanceTime(100.0);
+
+    PathTracer diffuseTracer(width, height);
+    PathTracer phosphorTracer(width, height);
+    for (int sample = 0; sample < sampleCount; ++sample) {
+        diffuseTracer.renderPass(diffuseScene, camera, 2);
+        phosphorTracer.renderPass(phosphorScene, camera, 2);
+    }
+
+    Vec3f diffuseXYZ(0.0f);
+    Vec3f phosphorXYZ(0.0f);
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            diffuseXYZ += diffuseTracer.getLinearXYZ(x, y);
+            phosphorXYZ += phosphorTracer.getLinearXYZ(x, y);
+        }
+    }
+    const float relativeDifference = length(phosphorXYZ - diffuseXYZ)
+        / length(diffuseXYZ);
+    require(relativeDifference < 0.1f,
+            "Phosphor emission wavelength incorrectly tinted diffuse sky reflection");
+
+    phosphorScene.setEnvironmentIntensity(0.0f);
+    PathTracer glowTracer(width, height);
+    for (int sample = 0; sample < sampleCount; ++sample) {
+        glowTracer.renderPass(phosphorScene, camera, 1);
+    }
+    Vec3f glowXYZ(0.0f);
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            glowXYZ += glowTracer.getLinearXYZ(x, y);
+        }
+    }
+    require(glowXYZ.y > 3.0f * glowXYZ.x && glowXYZ.y > 4.0f * glowXYZ.z,
+            "Phosphor afterglow did not render in its green emission band");
+}
+
 void testSpectralSkyExposureAndAfterglow() {
     Scene scene;
     const SpectralDistribution skySpectrum{
@@ -581,7 +650,9 @@ void testPhosphorescenceKineticsAndAfterglow() {
     const double emissionBeforeDarkStep =
         scene.getEmissionRadiancePerNm(phosphorGeomID, 0, 600.0f);
     PathTracer afterglowTracer(4, 4);
-    afterglowTracer.renderPass(scene, Camera(1.0f, Vec3f(0.0f)), 1);
+    for (int sample = 0; sample < 32; ++sample) {
+        afterglowTracer.renderPass(scene, Camera(1.0f, Vec3f(0.0f)), 1);
+    }
     float afterglowSignal = 0.0f;
     for (int y = 0; y < 4; ++y) {
         for (int x = 0; x < 4; ++x) {
@@ -647,6 +718,7 @@ int main() {
     testEmissiveReferenceImage();
     testEnvironmentCanBeDisabled();
     testEnvironmentUsesItsSpectrum();
+    testPhosphorEmissionDoesNotTintDiffuseReflection();
     testSpectralSkyExposureAndAfterglow();
     testLambertianConvergence();
     testAreaLightIlluminatesDiffuseSurface();

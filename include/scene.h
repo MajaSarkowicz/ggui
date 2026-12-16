@@ -28,7 +28,7 @@ struct PhosphorProperties {
     SpectralDistribution emissionPhotonSpectrum{1.0f};
     // Emitted photons per excitation event.
     double quantumYield = 0.8;
-    double lifetimeSeconds = 1.0;
+    double lifetimeSeconds = 25.0;
     // Excited sites per square meter and energy stored per excited site.
     double siteDensityPerSquareMeter = 1e15;
     double excitationEnergyJoules = 3e-19;

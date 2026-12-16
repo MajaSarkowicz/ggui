@@ -98,14 +98,7 @@
 			"compileCommandFragments" : 
 			[
 				{
-					"fragment" : "-g -std=gnu++20"
-				}
-			],
-			"defines" : 
-			[
-				{
-					"backtrace" : 2,
-					"define" : "TBB_USE_DEBUG"
+					"fragment" : "-O3 -DNDEBUG -std=gnu++20"
 				}
 			],
 			"includes" : 
@@ -149,7 +142,7 @@
 		"commandFragments" : 
 		[
 			{
-				"fragment" : "-g",
+				"fragment" : "-O3 -DNDEBUG",
 				"role" : "flags"
 			},
 			{

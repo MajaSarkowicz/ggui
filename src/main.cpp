@@ -11,9 +11,9 @@ namespace {
 
 // Strong daylight illumination makes diffuse reflection dominate the
 // phosphorescent component; OFF switches to dark-adaptation exposure.
-constexpr float demoSkyIntensity = 1.0f;
-constexpr float skyOnExposureEV = 0.0f;
-constexpr float skyOffExposureEV = 0.0f;
+constexpr float demoSkyIntensity = 4.5f;
+constexpr float skyOnExposureEV = -0.5f;
+constexpr float skyOffExposureEV = 3.8f;
 
 struct RenderControls {
     Camera* camera;
@@ -139,24 +139,28 @@ int main() {
 
     Material sphereMaterial;
     sphereMaterial.albedo = {
-        {360.0f, 0.08f}, {420.0f, 0.18f}, {460.0f, 0.82f},
-        {500.0f, 0.48f}, {550.0f, 0.12f}, {830.0f, 0.08f}
+        {360.0f, 0.80f}, {380.0f, 0.80f}, {415.0f, 0.80f},
+        {465.0f, 0.80f}, {500.0f, 0.82f}, {520.0f, 0.85f},
+        {550.0f, 0.82f}, {565.0f, 0.80f}, {830.0f, 0.80f}
     };
     PhosphorProperties phosphor;
     phosphor.absorption = {
-        {360.0f, 0.0f}, {480.0f, 0.0f}, {500.0f, 0.3f},
-        {550.0f, 0.75f}, {620.0f, 0.75f}, {660.0f, 0.3f},
-        {680.0f, 0.0f}, {830.0f, 0.0f}
+        {360.0f, 0.0f}, {380.0f, 0.0f}, {400.0f, 0.12f},
+        {415.0f, 0.20f}, {435.0f, 0.15f}, {465.0f, 0.0f},
+        {830.0f, 0.0f}
     };
-    // Demo-only 620 nm orange-red emission band, 580-680 nm support,
-    // 60 nm triangular FWHM. No specific phosphor host or ion is modeled.
+    // SrAl2O4:Eu,Dy-style green emission band, supported from 485 to 565 nm.
     phosphor.emissionPhotonSpectrum = {
-        {580.0f, 0.0f}, {620.0f, 1.0f}, {680.0f, 0.0f}
+        {485.0f, 0.0f}, {520.0f, 1.0f}, {565.0f, 0.0f}
     };
+    // Optional blue-turquoise BGW9 variant: 455-530 nm, peak at 488 nm.
+    // phosphor.emissionPhotonSpectrum = {
+    //     {455.0f, 0.0f}, {488.0f, 1.0f}, {530.0f, 0.0f}
+    // };
     phosphor.quantumYield = 0.8;
-    phosphor.lifetimeSeconds = 2.0;
+    phosphor.lifetimeSeconds = 25.0;
     phosphor.siteDensityPerSquareMeter = 1.2e22;
-    phosphor.excitationEnergyJoules = 2.8e-19;
+    phosphor.excitationEnergyJoules = 3.2e-19;
     sphereMaterial.phosphor = phosphor;
 
     std::vector<Vec3f> vertices;

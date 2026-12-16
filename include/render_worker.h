@@ -24,7 +24,7 @@ public:
     bool copyLatestImage(std::vector<std::uint8_t>& image, std::uint64_t& version);
 
 private:
-    static constexpr double renderInterval = 1.0 / 12.0;
+    static constexpr double renderInterval = 1.0 / 30.0;
 
     Scene& scene;
     PathTracer pathTracer;
