@@ -1,0 +1,21 @@
+# Katalogi budowania CMake
+build/
+out/
+cmake-build-*/
+
+# Pliki VS Code (zostaw, jeśli nie chcesz udostępniać swoich lokalnych ustawień)
+.vscode/
+
+# Artefakty kompilacji C++
+*.o
+*.obj
+*.a
+*.so
+*.dll
+*.exe
+*.out
+compile_commands.json
+
+# Pliki systemowe
+.DS_Store
+Thumbs.db
